@@ -3,7 +3,7 @@ import { DomainError, type ErrorCode } from '../errors.ts';
 import { describeError, log } from '../logger.ts';
 import type { LoggedResponse } from './request-logger.ts';
 
-const STATUS_BY_CODE: Record<ErrorCode, number> = {
+export const STATUS_BY_CODE: Record<ErrorCode, number> = {
   VALIDATION_ERROR: 400,
   MALFORMED_JSON: 400,
   CUSTOMER_NOT_FOUND: 404,

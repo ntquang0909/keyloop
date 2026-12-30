@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 import { createApp } from '../../src/app.ts';
+import { assertMatchesContract } from './contract.ts';
 
 export const NOW = '2027-01-01T00:00:00Z';
 
@@ -21,15 +22,24 @@ export interface TestApi {
   post(path: string, body: unknown): Promise<ApiResponse>;
 }
 
-export async function request(url: string, init?: RequestInit): Promise<ApiResponse> {
+/** Sends a request and checks that the response matches `openapi.yaml`. */
+export async function request(url: string, init: RequestInit = {}): Promise<ApiResponse> {
   const response = await fetch(url, init);
-  return { status: response.status, headers: response.headers, body: await response.json() };
+  const { status, headers } = response;
+  const body = await response.json();
+  const { pathname: path } = new URL(url);
+  assertMatchesContract({ method: init.method ?? 'GET', path, status, headers, body });
+  return { status, headers, body };
 }
 
-export function postJson(url: string, body: unknown): Promise<ApiResponse> {
+export function postJson(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<ApiResponse> {
   return request(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }

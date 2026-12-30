@@ -1,0 +1,587 @@
+openapi: 3.0.3
+info:
+  title: Unified Service Scheduler
+  version: 0.1.0
+  description: |
+    Books dealership service appointments. It assigns a service bay and a
+    qualified technician, and guarantees that no bay, technician or vehicle is
+    double-booked.
+
+    The examples work with the demo data that `npm run seed` loads.
+
+    Any method and path not described here returns 404 with code
+    `ROUTE_NOT_FOUND`. Paths are case-sensitive and have no trailing slash.
+
+    **The API has no authentication.** Do not expose it to untrusted networks.
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: Appointments
+  - name: Operations
+
+paths:
+  /appointments:
+    post:
+      tags: [Appointments]
+      operationId: bookAppointment
+      summary: Book an appointment
+      description: |
+        Assigns the free bay and the free qualified technician with the lowest
+        IDs. If a booking has several problems, the first is reported in this
+        order: 400, 404, 422, 409.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        description: At most 10 kB.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+            example:
+              customerId: 1
+              vehicleId: 1
+              serviceTypeId: 2
+              dealershipId: 1
+              startTime: '2030-06-04T10:00:00+01:00'
+      responses:
+        '201':
+          description: The appointment is confirmed.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Location:
+              description: Path of the new appointment.
+              required: true
+              schema:
+                type: string
+                pattern: ^/appointments/[1-9][0-9]*$
+              example: /appointments/1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+              examples:
+                confirmed:
+                  $ref: '#/components/examples/Appointment'
+        '400':
+          $ref: '#/components/responses/UnreadableBooking'
+        '404':
+          $ref: '#/components/responses/UnknownReference'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/BrokenRule'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceBusy'
+
+  /appointments/{id}:
+    get:
+      tags: [Appointments]
+      operationId: getAppointment
+      summary: Read an appointment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+          example: 1
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The appointment.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+              examples:
+                confirmed:
+                  $ref: '#/components/examples/Appointment'
+        '400':
+          $ref: '#/components/responses/InvalidAppointmentId'
+        '404':
+          $ref: '#/components/responses/AppointmentNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: getMetrics
+      summary: Read booking metrics
+      description: |
+        Covers only the process that answers, since it started. Restarting the
+        service resets every value.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The metrics of this process.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              description: Metrics must not be cached.
+              required: true
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metrics'
+              example:
+                startedAt: '2026-12-30T10:00:00.000Z'
+                bookings:
+                  confirmed: 42
+                  conflicts: 7
+                bookingLatencyMs:
+                  p95: 12.4
+                  sampleCount: 51
+
+components:
+  parameters:
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: |
+        Your ID for this request, to find it in the logs. It is used if it has 1
+        to 128 characters, each a letter, digit, `.`, `_` or `-`. Otherwise it is
+        replaced with a UUID and the request continues normally.
+      schema:
+        type: string
+      example: web-42
+
+  headers:
+    RequestId:
+      description: The ID of this request, as it appears in the logs.
+      required: true
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9._-]{1,128}$
+      example: web-42
+
+  examples:
+    Appointment:
+      value:
+        id: 1
+        status: CONFIRMED
+        customerId: 1
+        vehicleId: 1
+        serviceTypeId: 2
+        dealershipId: 1
+        serviceBayId: 1
+        technicianId: 1
+        startTime: '2030-06-04T09:00:00.000Z'
+        endTime: '2030-06-04T11:00:00.000Z'
+        createdAt: '2026-12-30T10:00:00.000Z'
+
+  schemas:
+    Id:
+      type: integer
+      format: int64
+      minimum: 1
+      maximum: 9007199254740991
+
+    BookingRequest:
+      type: object
+      additionalProperties: false
+      required: [customerId, vehicleId, serviceTypeId, dealershipId, startTime]
+      properties:
+        customerId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        serviceTypeId:
+          $ref: '#/components/schemas/Id'
+        dealershipId:
+          $ref: '#/components/schemas/Id'
+        startTime:
+          type: string
+          description: |
+            An ISO 8601 date and time on a whole minute, with `Z` or a UTC
+            offset. It must be a real date in the future, and the whole service
+            must fit within the dealership's opening hours. Seconds may be left
+            out, so this is not the `date-time` format.
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::00(?:\.0{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$
+
+    Appointment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - status
+        - customerId
+        - vehicleId
+        - serviceTypeId
+        - dealershipId
+        - serviceBayId
+        - technicianId
+        - startTime
+        - endTime
+        - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum: [CONFIRMED]
+        customerId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        serviceTypeId:
+          $ref: '#/components/schemas/Id'
+        dealershipId:
+          $ref: '#/components/schemas/Id'
+        serviceBayId:
+          $ref: '#/components/schemas/Id'
+        technicianId:
+          $ref: '#/components/schemas/Id'
+        startTime:
+          $ref: '#/components/schemas/UtcTime'
+        endTime:
+          $ref: '#/components/schemas/UtcTime'
+        createdAt:
+          $ref: '#/components/schemas/UtcTime'
+
+    UtcTime:
+      type: string
+      format: date-time
+      description: Always in UTC, with milliseconds.
+      pattern: Z$
+
+    Metrics:
+      type: object
+      additionalProperties: false
+      required: [startedAt, bookings, bookingLatencyMs]
+      properties:
+        startedAt:
+          $ref: '#/components/schemas/UtcTime'
+        bookings:
+          type: object
+          additionalProperties: false
+          required: [confirmed, conflicts]
+          properties:
+            confirmed:
+              type: integer
+              minimum: 0
+              description: Bookings answered with 201.
+            conflicts:
+              type: integer
+              minimum: 0
+              description: Bookings answered with 409.
+        bookingLatencyMs:
+          type: object
+          additionalProperties: false
+          required: [p95, sampleCount]
+          properties:
+            p95:
+              type: number
+              nullable: true
+              minimum: 0
+              description: |
+                Nearest-rank 95th percentile of the most recent booking requests,
+                whatever their outcome, or `null` if there are none.
+            sampleCount:
+              type: integer
+              minimum: 0
+              maximum: 1000
+              description: How many booking requests `p95` covers.
+
+    ErrorCode:
+      type: string
+      description: Every code the API can return. Each response lists its own.
+      enum:
+        - VALIDATION_ERROR
+        - MALFORMED_JSON
+        - CUSTOMER_NOT_FOUND
+        - VEHICLE_NOT_FOUND
+        - SERVICE_TYPE_NOT_FOUND
+        - DEALERSHIP_NOT_FOUND
+        - APPOINTMENT_NOT_FOUND
+        - ROUTE_NOT_FOUND
+        - VEHICLE_ALREADY_BOOKED
+        - NO_BAY_AVAILABLE
+        - NO_TECHNICIAN_AVAILABLE
+        - PAYLOAD_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - VEHICLE_NOT_OWNED_BY_CUSTOMER
+        - START_TIME_NOT_IN_FUTURE
+        - OUTSIDE_OPENING_HOURS
+        - INTERNAL_ERROR
+        - SERVICE_BUSY
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: For people to read. It may change, so rely on `code`.
+            details:
+              type: array
+              description: Present only when specific fields are invalid.
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [field, message]
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+
+  responses:
+    UnreadableBooking:
+      description: The body is not valid JSON, or a field is missing, malformed or not recognised.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [VALIDATION_ERROR, MALFORMED_JSON]
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request has invalid fields
+              details:
+                - field: vehicleId
+                  message: is required
+
+    InvalidAppointmentId:
+      description: The ID in the path is not a positive integer.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [VALIDATION_ERROR]
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request has invalid fields
+              details:
+                - field: id
+                  message: must be a positive integer
+
+    UnknownReference:
+      description: The booking refers to something that does not exist.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [CUSTOMER_NOT_FOUND, VEHICLE_NOT_FOUND, SERVICE_TYPE_NOT_FOUND, DEALERSHIP_NOT_FOUND]
+          example:
+            error:
+              code: CUSTOMER_NOT_FOUND
+              message: Customer 99 does not exist
+
+    AppointmentNotFound:
+      description: No appointment has that ID.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [APPOINTMENT_NOT_FOUND]
+          example:
+            error:
+              code: APPOINTMENT_NOT_FOUND
+              message: Appointment 99 does not exist
+
+    RouteNotFound:
+      description: No such endpoint. Returned for any method and path not described here.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [ROUTE_NOT_FOUND]
+          example:
+            error:
+              code: ROUTE_NOT_FOUND
+              message: No such endpoint
+
+    Conflict:
+      description: The vehicle is already booked, or no bay or qualified technician is free.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [VEHICLE_ALREADY_BOOKED, NO_BAY_AVAILABLE, NO_TECHNICIAN_AVAILABLE]
+          example:
+            error:
+              code: VEHICLE_ALREADY_BOOKED
+              message: Vehicle 1 already has an appointment at that time
+
+    PayloadTooLarge:
+      description: The body is larger than 10 kB.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [PAYLOAD_TOO_LARGE]
+          example:
+            error:
+              code: PAYLOAD_TOO_LARGE
+              message: Request body is too large
+
+    UnsupportedMediaType:
+      description: The body's charset or compression is not supported.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [UNSUPPORTED_MEDIA_TYPE]
+          example:
+            error:
+              code: UNSUPPORTED_MEDIA_TYPE
+              message: Request body encoding is not supported
+
+    BrokenRule:
+      description: The booking is well formed but breaks a booking rule.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [VEHICLE_NOT_OWNED_BY_CUSTOMER, START_TIME_NOT_IN_FUTURE, OUTSIDE_OPENING_HOURS]
+          example:
+            error:
+              code: START_TIME_NOT_IN_FUTURE
+              message: Start time must be in the future
+
+    InternalError:
+      description: Unexpected failure. The cause is in the logs, under the same request ID.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [INTERNAL_ERROR]
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: An unexpected error occurred
+
+    ServiceBusy:
+      description: The database stayed locked. Nothing was booked, so it is safe to retry.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          description: Seconds to wait before trying again.
+          required: true
+          schema:
+            type: string
+            pattern: ^[0-9]+$
+          example: '1'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum: [SERVICE_BUSY]
+          example:
+            error:
+              code: SERVICE_BUSY
+              message: The service is busy; try again shortly

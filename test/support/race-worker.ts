@@ -6,9 +6,10 @@ import { openDatabase } from '../../src/db/connection.ts';
 import { postJson } from './http.ts';
 
 export interface RaceJob {
-  /** When every worker sends its request, in epoch milliseconds. */
+  /** When every worker sends its first request, in epoch milliseconds. */
   releaseAt: number;
-  booking: Record<string, unknown>;
+  /** Sent one after another. */
+  bookings: object[];
 }
 
 export interface RaceResult {
@@ -24,9 +25,13 @@ const server = createApp({ db, now: () => Date.parse('2027-01-01T00:00:00Z') }).
   () => process.send!('ready'),
 );
 
-process.on('message', async ({ releaseAt, booking }: RaceJob) => {
+process.on('message', async ({ releaseAt, bookings }: RaceJob) => {
   const { port } = server.address() as AddressInfo;
+  const results: RaceResult[] = [];
   while (Date.now() < releaseAt); // A timer would release workers less precisely.
-  const { status, body } = await postJson(`http://127.0.0.1:${port}/appointments`, booking);
-  process.send!({ status, body } satisfies RaceResult);
+  for (const booking of bookings) {
+    const { status, body } = await postJson(`http://127.0.0.1:${port}/appointments`, booking);
+    results.push({ status, body });
+  }
+  process.send!(results);
 });
